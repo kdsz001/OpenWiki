@@ -1,4 +1,5 @@
 pub mod attention;
+pub mod bubble;
 pub mod capture;
 
 pub mod data_location;

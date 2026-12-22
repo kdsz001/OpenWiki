@@ -8,16 +8,16 @@ import { RadarView } from "./features/digest/RadarView";
 import { WikiView } from "./features/wiki/WikiView";
 import { WikiPageDetail } from "./features/wiki/WikiPageDetail";
 import { UpdateBanner } from "./features/update/UpdateBanner";
+import { QuickSearch } from "./features/quick-search/QuickSearch";
 import { WhatsNewDialog } from "./features/whats-new/WhatsNewDialog";
 import { PreAuthModal } from "./features/automation/PreAuthModal";
 import { AutomationNotices } from "./features/automation/AutomationNotices";
 import { useSettingsStore } from "./stores/settingsStore";
 import { useContentStore } from "./stores/contentStore";
 import { useWikiStore } from "./stores/wikiStore";
-import { searchContent } from "./services/dataHubService";
-import { searchWiki, getWikiPage } from "./services/wikiService";
-import type { CapturedContent } from "./types/content";
+import { getWikiPage } from "./services/wikiService";
 import type { WikiPage } from "./types/wiki";
+import { KNOWLEDGE_AND_INSIGHTS } from "./featureFlags";
 
 type TabId = "content" | "wiki" | "digest" | "settings";
 
@@ -27,55 +27,22 @@ interface TabItem {
   icon: React.ComponentType<{ className?: string }>;
 }
 
-const TAB_DEFS: TabItem[] = [
+const TAB_DEFS = [
   { id: "content", labelKey: "nav.content", icon: ClipboardList },
   { id: "wiki", labelKey: "nav.wiki", icon: BookOpen },
   { id: "digest", labelKey: "nav.digest", icon: Target },
   { id: "settings", labelKey: "nav.settings", icon: Settings },
-];
+].filter((tab) => KNOWLEDGE_AND_INSIGHTS || (tab.id !== "wiki" && tab.id !== "digest")) as TabItem[];
 
 function App() {
   const { t } = useTranslation();
   const [activeTab, setActiveTab] = useState<TabId>("content");
   const [searchOpen, setSearchOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchResults, setSearchResults] = useState<CapturedContent[]>([]);
-  const [wikiSearchResults, setWikiSearchResults] = useState<WikiPage[]>([]);
-  const [searching, setSearching] = useState(false);
-  const searchInputRef = useRef<HTMLInputElement>(null);
-  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadFromDB = useSettingsStore((s) => s.loadFromDB);
   const sensitiveFilterEnabled = useSettingsStore((s) => s.sensitiveFilterEnabled);
   const setHighlightedIds = useContentStore((s) => s.setHighlightedIds);
   const deleteWikiPageInStore = useWikiStore((s) => s.deletePage);
   const [previewWikiPage, setPreviewWikiPage] = useState<WikiPage | null>(null);
-
-  // Debounced search — searches both content and wiki pages
-  const doSearch = useCallback((query: string) => {
-    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
-    if (!query.trim()) {
-      setSearchResults([]);
-      setWikiSearchResults([]);
-      setSearching(false);
-      return;
-    }
-    setSearching(true);
-    searchTimerRef.current = setTimeout(async () => {
-      try {
-        const [contentResults, wikiResults] = await Promise.all([
-          searchContent(query.trim(), sensitiveFilterEnabled),
-          searchWiki(query.trim()),
-        ]);
-        setSearchResults(contentResults);
-        setWikiSearchResults(wikiResults);
-      } catch (e) {
-        console.error("Search failed:", e);
-        setSearchResults([]);
-        setWikiSearchResults([]);
-      }
-      setSearching(false);
-    }, 300);
-  }, [sensitiveFilterEnabled]);
 
   // Track scroll positions per tab for restore on switch-back
   const scrollPositions = useRef<Record<TabId, number>>({
@@ -126,6 +93,32 @@ function App() {
     return () => {
       unlisten.then((fn) => fn());
     };
+  }, [switchTab]);
+
+  // ⌘⇧Y anywhere, ⌘F inside the window. Pressed while the search is open, it takes the cursor back.
+  useEffect(() => {
+    const open = () => {
+      setSearchOpen(true);
+      window.dispatchEvent(new Event("quick-search-focus"));
+    };
+    const unlisten = listen("quick-search:open", open);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() === "f" && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        open();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      unlisten.then((fn) => fn());
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
+
+  const closeSearch = useCallback(() => setSearchOpen(false), []);
+  const openSearchResult = useCallback((id: string) => {
+    setSearchOpen(false);
+    switchTab("content", [id]);
   }, [switchTab]);
 
   // Listen for "navigate-to-content" events from ReportCard's "跳转原文" button
@@ -198,152 +191,14 @@ function App() {
           {/* Spacer to push search to right */}
           <div className="flex-1" data-tauri-drag-region />
 
-          {/* Search icon + expandable input */}
-          <div className="flex-shrink-0 relative">
-            {searchOpen ? (
-              <div className="flex items-center gap-1.5">
-                <div className="relative">
-                  <input
-                    ref={searchInputRef}
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => { setSearchQuery(e.target.value); doSearch(e.target.value); }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Escape") {
-                        setSearchOpen(false);
-                        setSearchQuery("");
-                        setSearchResults([]);
-                        setWikiSearchResults([]);
-                      }
-                    }}
-                    placeholder={t("action.search") + "..."}
-
-                    className="w-48 px-2.5 py-1 text-xs border border-white/60 dark:border-white/[0.1] rounded-lg
-                               bg-white/60 dark:bg-white/[0.06] text-gray-800 dark:text-gray-200
-                               placeholder-gray-400 dark:placeholder-slate-500
-                               focus:border-orange-400/60 dark:focus:border-orange-500/40
-                               outline-none transition-all"
-                    autoFocus
-                  />
-                  {/* Search results dropdown */}
-                  {searchQuery.trim() && (
-                    <div className="absolute right-0 top-full mt-1.5 w-80 max-h-72 overflow-y-auto
-                                    bg-white/90 dark:bg-slate-800/90 backdrop-blur-xl
-                                    border border-white/60 dark:border-white/[0.1]
-                                    rounded-xl shadow-lg z-50">
-                      {searching ? (
-                        <div className="px-3 py-4 text-center text-xs text-gray-400 dark:text-slate-500">{t("action.loading")}</div>
-                      ) : searchResults.length === 0 && wikiSearchResults.length === 0 ? (
-                        <div className="px-3 py-4 text-center text-xs text-gray-400 dark:text-slate-500">{t("action.noData")}</div>
-                      ) : (
-                        <>
-                          {/* Wiki results first */}
-                          {wikiSearchResults.length > 0 && (
-                            <>
-                              <div className="px-3 py-1.5 text-[10px] font-semibold text-orange-500 bg-orange-500/5">
-                                {t("wiki:title")}
-                              </div>
-                              {wikiSearchResults.slice(0, 3).map((wp) => (
-                                <button
-                                  key={`wiki-${wp.id}`}
-                                  onClick={() => {
-                                    switchTab("wiki");
-                                    setTimeout(() => {
-                                      import("./stores/wikiStore").then(({ useWikiStore }) => {
-                                        useWikiStore.getState().selectPage(wp.id);
-                                      });
-                                    }, 100);
-                                    setSearchOpen(false);
-                                    setSearchQuery("");
-                                    setSearchResults([]);
-                                    setWikiSearchResults([]);
-                                  }}
-                                  className="w-full text-left px-3 py-2 hover:bg-orange-500/10 dark:hover:bg-orange-500/15
-                                             border-b border-gray-100/50 dark:border-white/[0.04] transition-colors"
-                                >
-                                  <div className="flex items-center gap-2">
-                                    <BookOpen size={12} className="flex-shrink-0 text-orange-500" />
-                                    <p className="text-xs text-gray-700 dark:text-gray-200 truncate flex-1 font-medium">
-                                      {wp.title}
-                                    </p>
-                                    <span className="text-[10px] text-orange-400 flex-shrink-0">{wp.page_type}</span>
-                                  </div>
-                                  {wp.summary && (
-                                    <p className="text-[10px] text-gray-400 dark:text-slate-500 truncate mt-0.5 ml-5">
-                                      {wp.summary}
-                                    </p>
-                                  )}
-                                </button>
-                              ))}
-                            </>
-                          )}
-                          {/* Content results */}
-                          {searchResults.length > 0 && (
-                            <>
-                              {wikiSearchResults.length > 0 && (
-                                <div className="px-3 py-1.5 text-[10px] font-semibold text-gray-400 dark:text-slate-500 bg-gray-50/50 dark:bg-white/[0.02]">
-                                  {t("content:title")}
-                                </div>
-                              )}
-                              {searchResults.map((item) => (
-                                <button
-                                  key={item.id}
-                                  onClick={() => {
-                                    switchTab("content", [item.id]);
-                                    setSearchOpen(false);
-                                    setSearchQuery("");
-                                    setSearchResults([]);
-                                    setWikiSearchResults([]);
-                                  }}
-                                  className="w-full text-left px-3 py-2 hover:bg-orange-500/10 dark:hover:bg-orange-500/15
-                                             border-b border-gray-100/50 dark:border-white/[0.04] last:border-0 transition-colors"
-                                >
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-xs flex-shrink-0">
-                                      {item.content_type === "image" ? "📷" : item.content_type === "url" ? "🔗" : "📝"}
-                                    </span>
-                                    <p className="text-xs text-gray-700 dark:text-gray-200 truncate flex-1">
-                                      {item.raw_text?.slice(0, 80) || item.source_url || t("content:card.noContent")}
-                                    </p>
-                                  </div>
-                                  <div className="flex items-center gap-1.5 mt-0.5 ml-5">
-                                    <span className="text-[10px] text-gray-400 dark:text-slate-500">
-                                      {item.captured_at?.slice(0, 10)}
-                                    </span>
-                                    <span className="text-[10px] text-gray-300 dark:text-slate-600">·</span>
-                                    <span className="text-[10px] text-gray-400 dark:text-slate-500">
-                                      {item.source_app}
-                                    </span>
-                                  </div>
-                                </button>
-                              ))}
-                            </>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  )}
-                </div>
-                <button
-                  onClick={() => { setSearchOpen(false); setSearchQuery(""); setSearchResults([]); setWikiSearchResults([]); }}
-                  className="p-1 text-gray-400 dark:text-slate-500 hover:text-gray-600 dark:hover:text-slate-300 transition-colors"
-                >
-                  <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                  </svg>
-                </button>
-              </div>
-            ) : (
-              <button
-                onClick={() => setSearchOpen(true)}
-                className="p-1.5 text-gray-400 dark:text-slate-500 hover:text-orange-500 dark:hover:text-orange-400
-                           hover:bg-white/50 dark:hover:bg-white/[0.08] rounded-lg transition-all"
-                title={t("action.search")}
-              >
-                <Search className="w-4 h-4" />
-              </button>
-            )}
-          </div>
+          <button
+            onClick={() => setSearchOpen(true)}
+            className="flex-shrink-0 p-1.5 text-gray-400 dark:text-slate-500 hover:text-orange-500 dark:hover:text-orange-400
+                       hover:bg-white/50 dark:hover:bg-white/[0.08] rounded-lg transition-all"
+            title={t("action.search")}
+          >
+            <Search className="w-4 h-4" />
+          </button>
         </div>
       </header>
 
@@ -370,12 +225,16 @@ function App() {
         <div style={{ display: activeTab === "content" ? "block" : "none" }}>
           <ContentList />
         </div>
-        <div style={{ display: activeTab === "wiki" ? "block" : "none" }}>
-          <WikiView active={activeTab === "wiki"} />
-        </div>
-        <div style={{ display: activeTab === "digest" ? "block" : "none" }}>
-          <RadarView active={activeTab === "digest"} />
-        </div>
+        {KNOWLEDGE_AND_INSIGHTS && (
+          <>
+            <div style={{ display: activeTab === "wiki" ? "block" : "none" }}>
+              <WikiView active={activeTab === "wiki"} />
+            </div>
+            <div style={{ display: activeTab === "digest" ? "block" : "none" }}>
+              <RadarView active={activeTab === "digest"} />
+            </div>
+          </>
+        )}
         <div style={{ display: activeTab === "settings" ? "block" : "none" }}>
           <SettingsView />
         </div>
@@ -397,6 +256,10 @@ function App() {
             switchTab("content", [contentId]);
           }}
         />
+      )}
+
+      {searchOpen && (
+        <QuickSearch hideSensitive={sensitiveFilterEnabled} onClose={closeSearch} onOpenItem={openSearchResult} />
       )}
 
       {/* First-launch Automation permission modal — fullscreen overlay */}

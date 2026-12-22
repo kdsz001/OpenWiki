@@ -23,6 +23,33 @@ pub fn write_text_suppressed(text: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Puts a saved picture on the clipboard without capturing it again. The pixels can come back
+/// slightly converted, so the watcher recognises it by size.
+pub fn write_image_suppressed(path: &str) -> Result<(), String> {
+    let picture = image::open(path)
+        .map_err(|e| format!("Failed to open image: {}", e))?
+        .into_rgba8();
+    let (width, height) = (picture.width() as usize, picture.height() as usize);
+    let marker = image_marker(width, height);
+    *SELF_WRITTEN_TEXT.lock().map_err(|e| e.to_string())? = Some((marker, Instant::now()));
+    let mut clipboard =
+        arboard::Clipboard::new().map_err(|e| format!("Cannot access clipboard: {}", e))?;
+    let written = clipboard.set_image(arboard::ImageData {
+        width,
+        height,
+        bytes: picture.into_raw().into(),
+    });
+    if let Err(error) = written {
+        *SELF_WRITTEN_TEXT.lock().map_err(|e| e.to_string())? = None;
+        return Err(format!("Failed to write to clipboard: {}", error));
+    }
+    Ok(())
+}
+
+fn image_marker(width: usize, height: usize) -> String {
+    format!("img-size:{}x{}", width, height)
+}
+
 fn consume_self_written(hash: &str) -> bool {
     let Ok(mut entry) = SELF_WRITTEN_TEXT.lock() else {
         return false;
@@ -129,13 +156,20 @@ impl ClipboardWatcher {
                     // Try to detect image clipboard content first
                     if let Ok(img) = clipboard.get_image() {
                         let hash = compute_image_hash(&img);
+                        if consume_self_written(&image_marker(img.width, img.height)) {
+                            last_content_hash = Some(hash);
+                            std::thread::sleep(Duration::from_millis(interval));
+                            continue;
+                        }
 
                         let is_new = match &last_content_hash {
                             Some(prev) => prev != &hash,
                             None => true,
                         };
 
-                        if is_new {
+                        if is_new && super::quiet::clipboard_is_private() {
+                            last_content_hash = Some(hash);
+                        } else if is_new {
                             last_content_hash = Some(hash);
                             let source_app = detect_frontmost_app();
 
@@ -187,7 +221,10 @@ impl ClipboardWatcher {
                                 None => true,
                             };
 
-                            if is_new {
+                            if is_new && super::quiet::clipboard_is_private() {
+                                log::info!("Clipboard content is marked private, leaving it alone");
+                                last_content_hash = Some(hash);
+                            } else if is_new {
                                 eprintln!(
                                     "[openwiki] New clipboard text detected: {} chars",
                                     text.len()

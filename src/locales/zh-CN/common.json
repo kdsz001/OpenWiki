@@ -75,10 +75,30 @@
       "tripleRebound": "三库破门！",
       "winner": "绝杀！",
       "missed": "没进 · 不收藏"
+    },
+    "round": {
+      "save": "收藏",
+      "saved": "已收藏",
+      "undo": "撤销",
+      "undone": "已撤销",
+      "note": "备注",
+      "notePlaceholder": "写句备注，回车保存",
+      "noted": "备注已保存",
+      "failed": "没存上"
     }
   },
   "spotlight": {
     "addNotePlaceholder": "添加备注，回车保存…",
     "waitingForContent": "等待内容…"
+  },
+  "quickSearch": {
+    "title": "快速查找",
+    "placeholder": "搜正文、摘要、标签、备注",
+    "results": "查找结果",
+    "hint": "↑↓ 选择　↵ 复制　{{open}} 打开　esc 关闭",
+    "copied": "已复制",
+    "copyFailed": "没能复制，请打开这条内容再试",
+    "nothing": "没有找到「{{query}}」",
+    "empty": "收藏过的内容会出现在这里"
   }
 }

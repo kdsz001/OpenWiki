@@ -75,10 +75,30 @@
       "tripleRebound": "Off three walls!",
       "winner": "Last-second winner!",
       "missed": "Missed · not saved"
+    },
+    "round": {
+      "save": "Save",
+      "saved": "Saved",
+      "undo": "Undo",
+      "undone": "Undone",
+      "note": "Note",
+      "notePlaceholder": "Add a note, Enter to save",
+      "noted": "Note saved",
+      "failed": "Not saved"
     }
   },
   "spotlight": {
     "addNotePlaceholder": "Add a note, press Enter to save...",
     "waitingForContent": "Waiting for content..."
+  },
+  "quickSearch": {
+    "title": "Quick Search",
+    "placeholder": "Search text, summaries, tags, notes",
+    "results": "Results",
+    "hint": "↑↓ select   ↵ copy   {{open}} open   esc close",
+    "copied": "Copied",
+    "copyFailed": "Could not copy. Open the item and try again.",
+    "nothing": "Nothing found for \"{{query}}\"",
+    "empty": "Things you save will show up here"
   }
 }

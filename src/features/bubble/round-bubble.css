@@ -1,0 +1,119 @@
+.round-bubble {
+  --rb-text: #1c1917;
+  --rb-soft: rgba(28, 25, 23, 0.72);
+  --rb-press: rgba(28, 25, 23, 0.1);
+  position: fixed;
+  top: 8px;
+  width: 48px; /* set by the page as the capsule opens */
+  height: 48px;
+  border-radius: 24px;
+  overflow: hidden;
+  color: var(--rb-text);
+  font-size: 13px;
+  line-height: 1;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: width 180ms ease-in-out;
+}
+.round-bubble[data-side="right"] { right: 8px; }
+.round-bubble[data-side="left"] { left: 8px; }
+.round-bubble[data-side="center"] { left: 50%; transform: translateX(-50%); }
+
+/* Only where the system does not draw the glass itself. */
+.round-bubble[data-native="false"] {
+  background: rgba(250, 250, 248, 0.92);
+  box-shadow: inset 0 0 0 1px rgba(28, 25, 23, 0.12);
+}
+
+/* The icon stays where the circle was, so opening never moves it away from the mouse. */
+.rb-row {
+  position: absolute;
+  top: 0;
+  display: flex;
+  align-items: center;
+  width: max-content;
+  height: 48px;
+}
+.round-bubble[data-side="right"] .rb-row { right: 0; flex-direction: row-reverse; }
+.round-bubble[data-side="left"] .rb-row { left: 0; }
+.round-bubble[data-side="center"] .rb-row { left: 0; }
+
+.rb-row button {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: default;
+}
+.rb-main {
+  display: flex;
+  align-items: center;
+  height: 48px;
+  flex-direction: inherit;
+}
+.rb-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  flex: none;
+}
+.rb-details {
+  display: flex;
+  align-items: center;
+  flex-direction: inherit;
+  gap: 10px;
+  white-space: nowrap;
+  animation: rb-reveal 160ms ease-out;
+}
+.round-bubble[data-side="right"] .rb-details { padding-left: 18px; }
+.round-bubble:not([data-side="right"]) .rb-details { padding-right: 18px; }
+.rb-strong { font-weight: 600; }
+.rb-preview {
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.5;
+  color: var(--rb-soft);
+}
+.rb-row .rb-action {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 16px;
+  font-weight: 600;
+  background: var(--rb-press);
+}
+.rb-row .rb-action:active { opacity: 0.7; }
+.rb-note {
+  width: 210px;
+  height: 32px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1.5;
+}
+.rb-note::placeholder { color: var(--rb-soft); }
+.rb-row button:focus-visible { outline: 2px solid var(--rb-text); outline-offset: -2px; border-radius: 24px; }
+
+@keyframes rb-reveal {
+  from { opacity: 0; }
+}
+@media (prefers-color-scheme: dark) {
+  .round-bubble {
+    --rb-text: #fafaf8;
+    --rb-soft: rgba(250, 250, 248, 0.8);
+    --rb-press: rgba(250, 250, 248, 0.16);
+  }
+  .round-bubble[data-native="false"] {
+    background: rgba(41, 37, 36, 0.94);
+    box-shadow: inset 0 0 0 1px rgba(250, 250, 248, 0.16);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .round-bubble { transition: none; }
+  .rb-details { animation: none; }
+}

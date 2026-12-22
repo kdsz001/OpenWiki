@@ -9,6 +9,7 @@ import type { TFunction } from "i18next";
 import type { CapturedContent } from "../../types/content";
 import { deleteContent, retryUrlFetch } from "../../services/storageService";
 import { compileContentToWiki, getContentWikiPages } from "../../services/wikiService";
+import { KNOWLEDGE_AND_INSIGHTS } from "../../featureFlags";
 
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -60,7 +61,7 @@ export const ContentCard = memo(forwardRef<HTMLDivElement, ContentCardProps>(
 
   // Load linked wiki pages on mount
   useEffect(() => {
-    if (initialWikiPages !== undefined) return;
+    if (!KNOWLEDGE_AND_INSIGHTS || initialWikiPages !== undefined) return;
     getContentWikiPages(content.id).then(setLocalWikiPages).catch(() => {});
   }, [content.id, initialWikiPages]);
 
@@ -443,7 +444,7 @@ export const ContentCard = memo(forwardRef<HTMLDivElement, ContentCardProps>(
                   {copied ? t("card.copied") : t("card.copy")}
                 </button>
               )}
-              {(linkedWikiPages.length === 0 || wikiCompileIncomplete) && (content.raw_text || content.user_note || content.source_url) && (
+              {KNOWLEDGE_AND_INSIGHTS && (linkedWikiPages.length === 0 || wikiCompileIncomplete) && (content.raw_text || content.user_note || content.source_url) && (
                 <button
                   onClick={handleWikiCompile}
                   disabled={wikiState === "compiling"}

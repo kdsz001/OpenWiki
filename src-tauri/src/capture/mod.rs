@@ -1,3 +1,4 @@
+pub mod bubble_window;
 pub mod clipboard;
 pub mod content;
 pub mod detector;
@@ -5,6 +6,8 @@ pub mod fragments;
 pub mod image_lifecycle;
 pub mod image_orphans;
 pub mod ocr;
+pub mod quiet;
+pub mod recent;
 pub mod screenshot;
 pub mod sensitive_filter;
 pub mod url_reader;

@@ -27,6 +27,7 @@ import { exportAllSingle, exportRangeSingle } from "../../services/dataHubServic
 import { useSettingsStore } from "../../stores/settingsStore";
 import { ContentCard } from "./ContentCard";
 import { getContentWikiPagesBatch } from "../../services/wikiService";
+import { KNOWLEDGE_AND_INSIGHTS } from "../../featureFlags";
 import type { WikiPage } from "../../types/wiki";
 import type { ContentType } from "../../types/content";
 
@@ -368,7 +369,7 @@ export function ContentList() {
   }, [contents]);
 
   useEffect(() => {
-    if (contents.length === 0) {
+    if (!KNOWLEDGE_AND_INSIGHTS || contents.length === 0) {
       setWikiPagesByContent({});
       return;
     }

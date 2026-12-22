@@ -3,13 +3,17 @@ mod automation;
 mod capture;
 mod commands;
 mod export;
+mod features;
 pub mod locale;
 mod mcp_server;
+mod quick_search;
 mod scheduler;
 mod secure_store;
 mod storage;
+mod tray;
 mod update;
 mod whats_new;
+mod window_focus;
 
 use capture::detector::CaptureDetector;
 use commands::capture::AppState;
@@ -83,7 +87,7 @@ pub fn run() {
                         use tauri_plugin_global_shortcut::Code;
                         match key {
                             Code::KeyY => {
-                                show_main_window(app, None);
+                                quick_search::open(app);
                             }
                             Code::KeyC => {
                                 trigger_spotlight_capture(app);
@@ -147,20 +151,12 @@ pub fn run() {
 
             // --- Intercept window close: hide instead of destroy ---
             if let Some(main_win) = app.get_webview_window("main") {
-                let win_clone = main_win.clone();
-                #[cfg(target_os = "macos")]
                 let app_handle = app.handle().clone();
                 main_win.on_window_event(move |event| {
                     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                         // Prevent actual close, just hide the window
                         api.prevent_close();
-                        let _ = win_clone.hide();
-                        // Optionally drop out of the Dock too, leaving only the
-                        // menu bar icon (ClashX-style). Restored in show_main_window.
-                        #[cfg(target_os = "macos")]
-                        if hide_dock_on_close_enabled(&app_handle) {
-                            set_dock_hidden(&app_handle, true);
-                        }
+                        hide_main_window(&app_handle);
                     }
                 });
             }
@@ -169,7 +165,7 @@ pub fn run() {
             register_global_shortcuts(app);
 
             // --- System Tray ---
-            setup_tray(app)?;
+            tray::setup(app)?;
 
             // --- "What's new" card after an update (reads first-run markers before they are written) ---
             #[cfg(not(target_os = "macos"))]
@@ -219,7 +215,7 @@ pub fn run() {
             // --- Rebuild the wiki graph with the new TF-IDF algorithm ---
             // Runs 5 seconds after startup so the main UI is interactive first.
             // Non-blocking: failures log a warning but don't affect anything else.
-            {
+            if features::KNOWLEDGE_AND_INSIGHTS {
                 use tauri::Emitter;
                 let state: tauri::State<'_, AppState> = app.state();
                 let db = state.db.clone();
@@ -271,7 +267,7 @@ pub fn run() {
             // Auto-generates the first attention report once enough content is
             // saved, then refreshes weekly when there's new content. Reuses the
             // same analysis routine as the manual button; all failures logged only.
-            {
+            if features::KNOWLEDGE_AND_INSIGHTS {
                 let state: tauri::State<'_, AppState> = app.state();
                 crate::scheduler::weekly::spawn_insight_scheduler(
                     app.handle().clone(),
@@ -296,6 +292,16 @@ pub fn run() {
             commands::capture::get_pending_capture,
             commands::capture::get_football_layout,
             commands::capture::show_football_ball,
+            commands::bubble::undo_capture,
+            commands::bubble::set_capture_note,
+            capture::bubble_window::get_round_bubble,
+            capture::bubble_window::round_bubble_ready,
+            capture::bubble_window::set_round_bubble_width,
+            capture::bubble_window::focus_round_bubble,
+            capture::bubble_window::drag_round_bubble,
+            quick_search::copy_content,
+            quick_search::return_from_quick_search,
+            quick_search::forget_quick_search_origin,
             capture::image_orphans::scan_image_orphans,
             capture::image_orphans::quarantine_image_orphans,
             capture::image_orphans::restore_quarantined_images,
@@ -724,38 +730,6 @@ fn should_show_main_on_reopen(main_hidden: bool, reopen_suppressed: bool) -> boo
     main_hidden && !reopen_suppressed
 }
 
-fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    use tauri::menu::{Menu, MenuItem};
-    use tauri::tray::TrayIconBuilder;
-
-    let show = MenuItem::with_id(app, "show", "Open OpenWiki", true, None::<&str>)?;
-    let report = MenuItem::with_id(app, "report", "Generate Report", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-
-    let menu = Menu::with_items(app, &[&show, &report, &quit])?;
-
-    TrayIconBuilder::new()
-        .icon(app.default_window_icon().unwrap().clone())
-        .tooltip("OpenWiki")
-        .menu(&menu)
-        .show_menu_on_left_click(true)
-        .on_menu_event(|app, event| match event.id.as_ref() {
-            "show" => {
-                show_main_window(app, None);
-            }
-            "report" => {
-                show_main_window(app, Some("digest"));
-            }
-            "quit" => {
-                app.exit(0);
-            }
-            _ => {}
-        })
-        .build(app)?;
-
-    Ok(())
-}
-
 /// Setting key: hide the Dock icon while the main window is closed (macOS only).
 /// Off by default; users can opt in under Settings → Software Update.
 #[cfg(target_os = "macos")]
@@ -789,6 +763,18 @@ fn set_dock_hidden(app: &tauri::AppHandle, hidden: bool) {
             log::info!("Dock icon {}", if hidden { "hidden" } else { "shown" });
         }
         Err(e) => log::warn!("Failed to set dock visibility: {}", e),
+    }
+}
+
+fn hide_main_window(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.hide();
+    }
+    // Optionally drop out of the Dock too, leaving only the menu bar icon (ClashX-style).
+    // Restored in show_main_window.
+    #[cfg(target_os = "macos")]
+    if hide_dock_on_close_enabled(app) {
+        set_dock_hidden(app, true);
     }
 }
 

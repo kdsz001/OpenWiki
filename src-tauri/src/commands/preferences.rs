@@ -27,13 +27,18 @@ pub fn get_settings(state: State<'_, AppState>) -> Result<HashMap<String, String
 
 #[tauri::command]
 pub fn update_setting(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     key: String,
     value: String,
 ) -> Result<(), String> {
     let repo = Repository::new(state.db.clone());
     repo.update_setting(&key, &value)
-        .map_err(|e| format!("Failed to update setting: {}", e))
+        .map_err(|e| format!("Failed to update setting: {}", e))?;
+    if key == "language_mode" {
+        crate::tray::refresh(&app);
+    }
+    Ok(())
 }
 
 #[tauri::command]

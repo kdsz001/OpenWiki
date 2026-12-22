@@ -1,8 +1,9 @@
 use super::clipboard::ClipboardWatcher;
+use super::quiet;
 use super::screenshot::ScreenshotWatcher;
 use super::sensitive_filter::contains_sensitive_data;
 use super::url_reader::UrlReader;
-use crate::commands::capture::{save_clipboard_content, AppState};
+use crate::commands::capture::{already_saved, event_hash, save_clipboard_content, AppState};
 use crate::storage::database::Database;
 use crate::storage::models::CaptureEvent;
 use crate::storage::repository::Repository;
@@ -121,32 +122,6 @@ fn cleanup_event_pending_image(event: &serde_json::Value) {
     }
 }
 
-fn is_xiaoyun_source_app(source_app: &str) -> bool {
-    source_app.eq_ignore_ascii_case("xiaoyun")
-}
-
-fn should_show_confirmation_bubble(event: &serde_json::Value) -> bool {
-    let content_type = event
-        .get("content_type")
-        .and_then(|v| v.as_str())
-        .unwrap_or("unknown");
-
-    if content_type != "text" {
-        return true;
-    }
-
-    let from_clipboard = event
-        .get("from_clipboard")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    let source_app = event
-        .get("source_app")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-
-    !from_clipboard || is_xiaoyun_source_app(source_app)
-}
-
 /// Async function to fetch URL content.
 /// Uses smart routing: WeChat → direct HTML, Twitter → fxtwitter API, others → Jina.
 async fn fetch_url_content(content_id: String, url: String, db: Arc<Database>, app: AppHandle) {
@@ -208,6 +183,17 @@ async fn fetch_url_content(content_id: String, url: String, db: Arc<Database>, a
     }
 }
 
+fn capture_event(data: &serde_json::Value) -> CaptureEvent {
+    let text = |key: &str| data.get(key).and_then(|v| v.as_str()).map(str::to_string);
+    CaptureEvent {
+        content_type: text("content_type").unwrap_or_else(|| "text".to_string()),
+        preview: text("preview").unwrap_or_default(),
+        source_app: text("source_app").unwrap_or_else(|| "Unknown".to_string()),
+        raw_text: text("raw_text"),
+        image_path: text("image_path"),
+    }
+}
+
 /// Parse JSON data into CaptureEvent and auto-save to database.
 /// This is a module-level function (not nested) for better async task spawning.
 fn handle_auto_save(app: &AppHandle, data: serde_json::Value) {
@@ -245,31 +231,7 @@ fn handle_auto_save(app: &AppHandle, data: serde_json::Value) {
         }
     }
 
-    let event = CaptureEvent {
-        content_type: data
-            .get("content_type")
-            .and_then(|v| v.as_str())
-            .unwrap_or("text")
-            .to_string(),
-        preview: data
-            .get("preview")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string(),
-        source_app: data
-            .get("source_app")
-            .and_then(|v| v.as_str())
-            .unwrap_or("Unknown")
-            .to_string(),
-        raw_text: data
-            .get("raw_text")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string()),
-        image_path: data
-            .get("image_path")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string()),
-    };
+    let event = capture_event(&data);
 
     match save_clipboard_content(app, &db, event) {
         Ok(content) => {
@@ -439,7 +401,7 @@ fn store_pending_capture(
 /// IMPORTANT: All macOS window API calls MUST run on the main thread.
 /// This function schedules the work on the main thread via dispatch crate.
 #[cfg(target_os = "macos")]
-fn make_window_transparent(win: &tauri::WebviewWindow) {
+pub(super) fn make_window_transparent(win: &tauri::WebviewWindow) {
     use raw_window_handle::HasWindowHandle;
 
     let handle = match win.window_handle() {
@@ -524,7 +486,7 @@ fn suppress_reopen_temporarily(app: &AppHandle, duration: Duration) {
 /// Show the bubble window without stealing focus from the current app.
 /// Strategy: record frontmost app before showing, then reactivate it after.
 #[cfg(target_os = "macos")]
-fn show_bubble_without_focus(win: &tauri::WebviewWindow) {
+pub(super) fn show_bubble_without_focus(win: &tauri::WebviewWindow) {
     use raw_window_handle::HasWindowHandle;
 
     let handle = match win.window_handle() {
@@ -882,13 +844,94 @@ pub fn schedule_bubble_window(app: &AppHandle) {
                 .map(|pending| pending.is_some())
                 .unwrap_or(false);
             if waiting {
-                show_bubble_window(&app_main);
+                if quiet::fullscreen_app_in_front()
+                    && !setting_is(&app_main, "bubble_in_fullscreen", "true")
+                {
+                    log::info!("A full-screen app is in front, keeping the bubble away");
+                    discard_pending_capture(&app_main);
+                } else {
+                    show_bubble_window(&app_main);
+                }
             }
         });
         if queued.is_err() {
             BUBBLE_SHOW_SCHEDULED.store(false, Ordering::SeqCst);
         }
     });
+}
+
+fn setting_is(app: &AppHandle, key: &str, value: &str) -> bool {
+    Repository::new(app.state::<AppState>().db.clone())
+        .get_setting(key)
+        .ok()
+        .flatten()
+        .is_some_and(|saved| saved == value)
+}
+
+fn discard_pending_capture(app: &AppHandle) {
+    let pending_arc = app.state::<AppState>().pending_capture.clone();
+    let taken = pending_arc.lock().ok().and_then(|mut pending| pending.take());
+    if let Some(data) = taken {
+        cleanup_event_pending_image(&data);
+    }
+}
+
+/// Handles a copy in confirm mode: every copy goes to the tray's recent list, and the bubble only
+/// asks about links and images that are not saved yet.
+fn offer_capture(app: &AppHandle, data: serde_json::Value) {
+    let event = capture_event(&data);
+    let db = app.state::<AppState>().db.clone();
+    let hash = match event_hash(&event) {
+        Ok(hash) => hash,
+        Err(error) => {
+            log::error!("Failed to look at the copy: {}", error);
+            cleanup_event_pending_image(&data);
+            return;
+        }
+    };
+    let saved = already_saved(&db, &hash);
+    let size = |key: &str| data.get(key).and_then(|v| v.as_u64());
+    super::recent::remember(&event, hash, size("image_width").zip(size("image_height")), saved);
+    crate::tray::refresh(app);
+
+    if saved || !quiet::wants_bubble(&data) {
+        cleanup_event_pending_image(&data);
+        return;
+    }
+    ask_with_bubble(app, &data);
+}
+
+/// Hands a capture to the bubble that is already open, or opens one for it.
+fn ask_with_bubble(app: &AppHandle, data: &serde_json::Value) {
+    let bubble_exists = app.get_webview_window("bubble").is_some();
+    // Store pending data in AppState so the bubble can retrieve it
+    let data = store_pending_capture(app, data, !bubble_exists);
+    // If a bubble is already open, let the frontend decide whether to accept this capture or
+    // ignore it while busy. One on its way out ignores it and dismisses with its own pending_id,
+    // so this capture stays stored and gets a bubble of its own afterwards.
+    log::info!("Capture pending confirmation (bubble open: {})", bubble_exists);
+    if let Err(e) = app.emit("capture:pending", &data) {
+        log::error!("Failed to emit capture:pending: {}", e);
+    }
+    if !bubble_exists {
+        schedule_bubble_window(app);
+    }
+}
+
+/// Something was saved from the tray menu: the round bubble says so and offers undo and a note.
+pub fn confirm_saved_with_bubble(app: &AppHandle, event: &CaptureEvent, content_id: &str) {
+    if setting_is(app, "bubble_style", "bar") || setting_is(app, "bubble_style", "football") {
+        return;
+    }
+    let data = serde_json::json!({
+        "content_type": event.content_type,
+        "preview": event.preview,
+        "source_app": event.source_app,
+        "raw_text": event.raw_text,
+        "image_path": null,
+        "saved_id": content_id,
+    });
+    ask_with_bubble(app, &data);
 }
 
 /// Dynamically create and show the bubble window at the bottom-right of the screen.
@@ -943,14 +986,13 @@ fn show_bubble_window(app: &AppHandle) {
     }
     set_football_layout(app, None);
 
-    // The football style falls back to the circle bubble if its windows can't be created.
-    let is_circle = bubble_style != "bar";
-    // Circle mode: 64px height (48px circle + 16px padding for bounce animation).
-    // Keep the collapsed circle window physically tight so transparent bounds
-    // do not intercept clicks behind the visible 48px bubble.
-    let circle_win_w: f64 = 64.0;
-    let win_w: f64 = if is_circle { circle_win_w } else { 340.0 };
-    let win_h: f64 = if is_circle { 64.0 } else { 72.0 };
+    // The football style falls back to the round bubble if its windows can't be created.
+    if bubble_style != "bar" {
+        super::bubble_window::show(app, &bubble_position);
+        return;
+    }
+    let win_w: f64 = 340.0;
+    let win_h: f64 = 72.0;
 
     // Determine position based on bubble_position setting, on the monitor
     // under the mouse cursor (multi-screen: follow the user, not the primary).
@@ -967,14 +1009,7 @@ fn show_bubble_window(app: &AppHandle) {
 
         let x = match bubble_position.as_str() {
             "bottom-left" | "top-left" => margin,
-            "bottom-center" | "top-center" => {
-                if is_circle {
-                    // Center: align the 48px circle visually at center
-                    (screen_w - 48.0) / 2.0 - (win_w - 48.0) / 2.0
-                } else {
-                    (screen_w - win_w) / 2.0
-                }
-            }
+            "bottom-center" | "top-center" => (screen_w - win_w) / 2.0,
             _ => screen_w - win_w - margin, // bottom-right, top-right, default
         };
 
@@ -1033,15 +1068,9 @@ fn show_bubble_window(app: &AppHandle) {
             {
                 suppress_reopen_temporarily(app, Duration::from_secs(5));
 
-                if is_circle {
-                    // Circle mode: apply transparency BEFORE showing window
-                    make_window_transparent(&win);
-                } else {
-                    // Bar mode: use native vibrancy for glass background
-                    use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial};
-                    let _ =
-                        apply_vibrancy(&win, NSVisualEffectMaterial::HudWindow, None, Some(16.0));
-                }
+                // Use native vibrancy for the glass background
+                use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial};
+                let _ = apply_vibrancy(&win, NSVisualEffectMaterial::HudWindow, None, Some(16.0));
                 // Show the window without stealing focus from the current app
                 show_bubble_without_focus(&win);
             }
@@ -1080,6 +1109,10 @@ impl CaptureDetector {
         let dedup_for_clipboard = dedup_state.clone();
         app.listen("capture:clipboard", move |event| {
             if let Ok(data) = serde_json::from_str::<serde_json::Value>(event.payload()) {
+                if setting_is(&app_for_clipboard, "capture_enabled", "false") {
+                    cleanup_event_pending_image(&data);
+                    return;
+                }
                 let keys = compute_dedup_keys(&data);
                 let should_save = {
                     let mut state = dedup_for_clipboard.lock().unwrap_or_else(|e| e.into_inner());
@@ -1098,29 +1131,7 @@ impl CaptureDetector {
                     };
 
                     if capture_mode == "confirm" {
-                        let bubble_exists = app_for_clipboard.get_webview_window("bubble").is_some();
-                        // Store pending data in AppState so BubbleView can retrieve it
-                        let data = store_pending_capture(&app_for_clipboard, &data, !bubble_exists);
-
-                        // If bubble already open, just emit event — let frontend decide
-                        // whether to accept (circle mode) or ignore (expanded mode). A football
-                        // ball on its way out ignores it and dismisses with its own pending_id,
-                        // so this capture stays stored and gets a bubble of its own afterwards.
-                        if bubble_exists {
-                            log::info!("Bubble window already open, emitting capture:pending for frontend to handle");
-                            if let Err(e) = app_for_clipboard.emit("capture:pending", &data) {
-                                log::error!("Failed to emit capture:pending: {}", e);
-                            }
-                            return;
-                        }
-
-                        // Emit event for the BubbleView listener
-                        log::info!("Capture pending confirmation (mode=confirm)");
-                        if let Err(e) = app_for_clipboard.emit("capture:pending", &data) {
-                            log::error!("Failed to emit capture:pending: {}", e);
-                        }
-
-                        schedule_bubble_window(&app_for_clipboard);
+                        offer_capture(&app_for_clipboard, data);
                     } else {
                         handle_auto_save(&app_for_clipboard, data);
                     }
@@ -1135,6 +1146,10 @@ impl CaptureDetector {
         let dedup_for_screenshot = dedup_state;
         app.listen("capture:screenshot", move |event| {
             if let Ok(data) = serde_json::from_str::<serde_json::Value>(event.payload()) {
+                if setting_is(&app_for_screenshot, "capture_enabled", "false") {
+                    cleanup_event_pending_image(&data);
+                    return;
+                }
                 let keys = compute_dedup_keys(&data);
                 let should_save = {
                     let mut state = dedup_for_screenshot
@@ -1164,40 +1179,5 @@ impl CaptureDetector {
         self.clipboard_watcher.stop();
         self.screenshot_watcher.stop();
         log::info!("Capture detector stopped");
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::should_show_confirmation_bubble;
-
-    #[test]
-    fn bubble_shows_for_non_text_content() {
-        let event = serde_json::json!({
-            "content_type": "image",
-            "source_app": "WeChat",
-            "from_clipboard": true
-        });
-        assert!(should_show_confirmation_bubble(&event));
-    }
-
-    #[test]
-    fn bubble_is_suppressed_for_external_clipboard_text() {
-        let event = serde_json::json!({
-            "content_type": "text",
-            "source_app": "WeChat",
-            "from_clipboard": true
-        });
-        assert!(!should_show_confirmation_bubble(&event));
-    }
-
-    #[test]
-    fn bubble_is_allowed_for_xiaoyun_clipboard_text() {
-        let event = serde_json::json!({
-            "content_type": "text",
-            "source_app": "xiaoyun",
-            "from_clipboard": true
-        });
-        assert!(should_show_confirmation_bubble(&event));
     }
 }

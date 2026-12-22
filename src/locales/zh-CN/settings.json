@@ -26,7 +26,7 @@
     "enabled": "内容捕获",
     "enabledDesc": "开启后将自动检测剪贴板和截图变化",
     "mode": "捕获模式",
-    "modeDesc": "自动保存所有内容，或逐个确认",
+    "modeDesc": "自动保存所有内容，或在复制链接、图片时询问",
     "auto": "自动",
     "confirm": "确认",
     "bubbleStyle": "悬浮球样式",
@@ -64,7 +64,10 @@
     "jinaReader": "使用 Jina Reader",
     "jinaReaderDesc": "开启时会把完整 URL 发送给 r.jina.ai；关闭后优先直连网页并使用内置浏览器兜底",
     "translateForeign": "自动翻译外文",
-    "translateForeignDesc": "中文界面下会把外文正文发送给 Google Translate；关闭后保留原文"
+    "translateForeignDesc": "中文界面下会把外文正文发送给 Google Translate；关闭后保留原文",
+    "circleDesc": "只在复制链接或图片时出现，点一下就收藏；拖动它可以换位置",
+    "fullscreen": "全屏时也弹出",
+    "fullscreenDesc": "看视频、做演示时默认不弹"
   },
   "ai": {
     "title": "AI 配置",

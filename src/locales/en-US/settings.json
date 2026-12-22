@@ -26,7 +26,7 @@
     "enabled": "Content Capture",
     "enabledDesc": "Automatically detect clipboard and screenshot changes when enabled",
     "mode": "Capture Mode",
-    "modeDesc": "Auto-save all content or confirm each one",
+    "modeDesc": "Save everything automatically, or ask when a link or image is copied",
     "auto": "Auto",
     "confirm": "Confirm",
     "bubbleStyle": "Bubble Style",
@@ -64,7 +64,10 @@
     "jinaReader": "Use Jina Reader",
     "jinaReaderDesc": "Sends the full URL to r.jina.ai when enabled; otherwise uses direct access and the built-in browser fallback",
     "translateForeign": "Translate foreign content",
-    "translateForeignDesc": "Sends foreign-language page text to Google Translate in the Chinese UI; disable to keep the original text"
+    "translateForeignDesc": "Sends foreign-language page text to Google Translate in the Chinese UI; disable to keep the original text",
+    "circleDesc": "Appears only when you copy a link or an image. Click to save, drag to move it.",
+    "fullscreen": "Show over full-screen apps",
+    "fullscreenDesc": "Off by default, so it stays away from videos and presentations"
   },
   "ai": {
     "title": "AI Configuration",

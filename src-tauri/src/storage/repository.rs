@@ -262,7 +262,7 @@ impl Repository {
         Ok(Some(position))
     }
 
-    /// Search content by keyword across raw_text, source_url, source_app, and user_note.
+    /// Search content by keyword across the text, link, source app, note, AI summary and tags.
     pub fn search_content(
         &self,
         query: &str,
@@ -280,7 +280,7 @@ impl Repository {
              FROM captured_content
              WHERE is_deleted = 0
                AND (?3 = 0 OR contains_sensitive(COALESCE(raw_text, '')) = 0)
-               AND (raw_text LIKE ?1 OR source_url LIKE ?1 OR source_app LIKE ?1 OR user_note LIKE ?1)
+               AND (raw_text LIKE ?1 OR source_url LIKE ?1 OR source_app LIKE ?1 OR user_note LIKE ?1 OR summary LIKE ?1 OR tags LIKE ?1)
              ORDER BY captured_at DESC, id DESC LIMIT ?2"
         )?;
 
@@ -3057,6 +3057,24 @@ mod tests {
             clean_content: None,
             category: None,
         }
+    }
+
+    #[test]
+    fn search_also_looks_in_summary_and_tags() {
+        let repo = Repository::new(test_db());
+        for (id, day) in [("a", 1), ("b", 2), ("c", 3)] {
+            repo.save_content(&make_content(id, &format!("2026-01-0{day}T00:00:00Z"))).unwrap();
+        }
+        repo.update_summary_and_tags("a", "讲液态玻璃的设计", "[]", "", "").unwrap();
+        repo.update_summary_and_tags("b", "", r#"["交互设计"]"#, "", "").unwrap();
+
+        let found = |query: &str| -> Vec<String> {
+            let hits = repo.search_content(query, 50, false).unwrap();
+            hits.into_iter().map(|c| c.id).collect()
+        };
+        assert_eq!(found("液态玻璃"), ["a"]);
+        assert_eq!(found("交互"), ["b"]);
+        assert_eq!(found("设计"), ["b", "a"]);
     }
 
     #[test]

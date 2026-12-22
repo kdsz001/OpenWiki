@@ -27,6 +27,7 @@ import {
   type UpdateInfo,
   type UpdateSettings,
 } from "../../services/updateService";
+import { KNOWLEDGE_AND_INSIGHTS } from "../../featureFlags";
 import { useUpdateStore } from "../../stores/updateStore";
 import { DataLocationSection } from "./DataLocationSection";
 import {
@@ -91,6 +92,7 @@ export function SettingsView() {
     bubbleStyle,
     bubblePosition,
     countdownDuration,
+    bubbleInFullscreen,
     sensitiveFilterEnabled,
     urlReadingEnabled,
     useJinaReader,
@@ -111,6 +113,7 @@ export function SettingsView() {
     setBubbleStyle,
     setBubblePosition,
     setCountdownDuration,
+    setBubbleInFullscreen,
     setSensitiveFilterEnabled,
     defaultAction,
     setDefaultAction,
@@ -219,7 +222,7 @@ export function SettingsView() {
   const categories = [
     { id: "appearance", label: t("sections.appearance"), icon: Palette },
     { id: "capture", label: t("sections.capture"), icon: Camera },
-    { id: "radar", label: t("sections.insights"), icon: Target },
+    ...(KNOWLEDGE_AND_INSIGHTS ? [{ id: "radar", label: t("sections.insights"), icon: Target }] : []),
     { id: "ai", label: t("sections.ai"), icon: Bot },
     { id: "connect", label: t("sections.connection"), icon: LinkIcon },
     { id: "storage", label: t("sections.storage"), icon: HardDrive },
@@ -532,7 +535,7 @@ export function SettingsView() {
           {captureMode === "confirm" && (
             <SettingRow
               label={t("capture.bubbleStyle")}
-              desc={bubbleStyle === "football" ? t("capture.footballDesc") : undefined}
+              desc={bubbleStyle === "football" ? t("capture.footballDesc") : bubbleStyle === "circle" ? t("capture.circleDesc") : undefined}
             >
               <div className="flex gap-1.5">
                 {([
@@ -614,10 +617,16 @@ export function SettingsView() {
                 onChange={(e) => setCountdownDuration(Number(e.target.value))}
                 className="text-sm rounded-lg px-3 py-1.5 bg-white/40 dark:bg-white/[0.06] border border-gray-200/50 dark:border-white/[0.08] text-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1 focus:ring-orange-400/50"
               >
-                {[3, 5, 8, 10, 15].map((s) => (
+                {[3, 4, 5, 8, 10, 15].map((s) => (
                   <option key={s} value={s}>{s} {t("capture.countdownUnit")}</option>
                 ))}
               </select>
+            </SettingRow>
+          )}
+
+          {captureMode === "confirm" && (
+            <SettingRow label={t("capture.fullscreen")} desc={t("capture.fullscreenDesc")}>
+              <ToggleSwitch checked={bubbleInFullscreen} onChange={setBubbleInFullscreen} color="orange" />
             </SettingRow>
           )}
 
@@ -1570,7 +1579,7 @@ function ExportSection({ totalItems }: { totalItems: number }) {
       )}
 
       {/* Wiki settings */}
-      <WikiSettingsSection />
+      {KNOWLEDGE_AND_INSIGHTS && <WikiSettingsSection />}
     </div>
   );
 }

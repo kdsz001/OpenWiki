@@ -721,6 +721,30 @@ pub fn save_clipboard_content(
     Ok(content)
 }
 
+/// The fingerprint a capture is stored under: the picture's bytes, the link, or the text.
+pub fn event_hash(event: &CaptureEvent) -> Result<String, String> {
+    if event.content_type == "image" {
+        let path = event
+            .image_path
+            .as_deref()
+            .ok_or_else(|| "Image capture has no source file".to_string())?;
+        let bytes = std::fs::read(path)
+            .map_err(|error| format!("Failed to read image for hashing: {}", error))?;
+        return Ok(compute_hash(&bytes));
+    }
+    let text = event.raw_text.as_deref().unwrap_or("");
+    Ok(match detect_url(text) {
+        Some(url) => compute_hash(url.as_bytes()),
+        None => compute_hash(text.as_bytes()),
+    })
+}
+
+pub fn already_saved(db: &Arc<Database>, hash: &str) -> bool {
+    crate::storage::repository::Repository::new(db.clone())
+        .find_content_by_hash(hash)
+        .is_ok_and(|found| found.is_some())
+}
+
 fn save_content_auto_in(
     db: &Arc<Database>,
     event: CaptureEvent,
@@ -728,6 +752,9 @@ fn save_content_auto_in(
 ) -> Result<CapturedContent, String> {
     let now = Utc::now().to_rfc3339();
     let id = uuid::Uuid::new_v4().to_string();
+    // Taken before creating any permanent files, so duplicates never produce an extra image or
+    // thumbnail.
+    let content_hash = event_hash(&event)?;
 
     // Detect content type and extract URL if applicable
     let (content_type, raw_text, image_path, detected_url) = match event.content_type.as_str() {
@@ -747,21 +774,6 @@ fn save_content_auto_in(
                 (ContentType::Text, None, None, None)
             }
         }
-    };
-
-    // Hash source bytes before creating any permanent files, so duplicates never
-    // produce an extra image or thumbnail.
-    let content_hash = if content_type.as_str() == "image" {
-        let path = image_path
-            .as_deref()
-            .ok_or_else(|| "Image capture has no source file".to_string())?;
-        let bytes = std::fs::read(path)
-            .map_err(|error| format!("Failed to read image for hashing: {}", error))?;
-        compute_hash(&bytes)
-    } else if let Some(ref url) = detected_url {
-        compute_hash(url.as_bytes())
-    } else {
-        compute_hash(raw_text.as_deref().unwrap_or("").as_bytes())
     };
 
     let repo = crate::storage::repository::Repository::new(db.clone());
@@ -1522,7 +1534,18 @@ pub fn confirm_capture(
         raw_text,
         image_path,
     };
-    let mut content = match save_clipboard_content(&app, &state.db, event) {
+    save_capture(&app, event, user_note)
+}
+
+/// Saves a capture the user asked for and starts its follow-up work (text recognition, reading the
+/// link, the AI summary).
+pub fn save_capture(
+    app: &tauri::AppHandle,
+    event: CaptureEvent,
+    user_note: Option<String>,
+) -> Result<CapturedContent, String> {
+    let db = app.state::<AppState>().db.clone();
+    let mut content = match save_clipboard_content(app, &db, event) {
         Ok(c) => c,
         Err(e) if e.contains("Duplicate content") => {
             // Content was moved to top, emit refresh event
@@ -1539,7 +1562,7 @@ pub fn confirm_capture(
     if let Some(ref note) = user_note {
         let note = note.trim();
         if !note.is_empty() {
-            let repo = crate::storage::repository::Repository::new(state.db.clone());
+            let repo = crate::storage::repository::Repository::new(db.clone());
             if let Err(e) = repo.update_user_note(&content.id, note) {
                 log::error!("Failed to save user note: {}", e);
             } else {
@@ -1549,17 +1572,21 @@ pub fn confirm_capture(
         }
     }
 
+    if crate::capture::recent::set_saved(&content.content_hash, true) {
+        crate::tray::refresh(app);
+    }
+
     // Auto-OCR for image content
-    spawn_auto_ocr(&app, &state.db, &content);
+    spawn_auto_ocr(app, &db, &content);
 
     // Auto-fetch for URL content
-    spawn_auto_url_fetch(&app, &state.db, &content);
+    spawn_auto_url_fetch(app, &db, &content);
 
     // AI summary for text content (images get it after OCR, URLs after fetch)
     if content.content_type.as_str() == "text" {
         if let Some(ref text) = content.raw_text {
             spawn_summary_task(
-                state.db.clone(),
+                db.clone(),
                 app.clone(),
                 content.id.clone(),
                 text.clone(),
@@ -1613,15 +1640,18 @@ pub fn dismiss_capture(
 ) -> Result<(), String> {
     suppress_reopen_temporarily(&app, Duration::from_secs(5));
 
-    // Hide bubble window from Rust side (backup)
-    hide_bubble_window(&app);
-
     cleanup_stored_pending_capture(&state, None, pending_id);
     if let Some(ref path) = image_path {
         if let Err(error) = crate::capture::image_lifecycle::cleanup_pending_image(path) {
             log::debug!("Dismiss skipped non-pending image: {}", error);
         }
     }
+    // The round bubble fades out and then looks for a waiting copy itself.
+    if crate::capture::bubble_window::retire(&app) {
+        return Ok(());
+    }
+    // Hide bubble window from Rust side (backup)
+    hide_bubble_window(&app);
     // A copy made while this bubble was busy is still waiting: it gets a bubble of its own.
     let waiting = state.pending_capture.lock().map(|pending| pending.is_some()).unwrap_or(false);
     if waiting {
@@ -2044,7 +2074,7 @@ pub fn spawn_summary_task(
         // Helper: trigger wiki auto-compile after summary is saved
         let maybe_wiki_compile = |db_ref: std::sync::Arc<crate::storage::database::Database>,
                                   cid: String| {
-            let wiki_auto = crate::storage::repository::Repository::new(db_ref.clone())
+            let wiki_auto = crate::features::KNOWLEDGE_AND_INSIGHTS && crate::storage::repository::Repository::new(db_ref.clone())
                 .get_setting("wiki_auto_compile")
                 .ok()
                 .flatten()
@@ -2580,6 +2610,9 @@ fn save_clean_content(
                 content_id,
                 stripped.len()
             );
+            if !crate::features::KNOWLEDGE_AND_INSIGHTS {
+                return;
+            }
             // Trigger wiki recompile with the now-clean content
             let cid = content_id.to_string();
             let db_ref = db;
