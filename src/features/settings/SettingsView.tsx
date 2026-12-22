@@ -92,7 +92,6 @@ export function SettingsView() {
     bubbleStyle,
     bubblePosition,
     countdownDuration,
-    bubbleInFullscreen,
     sensitiveFilterEnabled,
     urlReadingEnabled,
     useJinaReader,
@@ -113,7 +112,6 @@ export function SettingsView() {
     setBubbleStyle,
     setBubblePosition,
     setCountdownDuration,
-    setBubbleInFullscreen,
     setSensitiveFilterEnabled,
     defaultAction,
     setDefaultAction,
@@ -621,12 +619,6 @@ export function SettingsView() {
                   <option key={s} value={s}>{s} {t("capture.countdownUnit")}</option>
                 ))}
               </select>
-            </SettingRow>
-          )}
-
-          {captureMode === "confirm" && (
-            <SettingRow label={t("capture.fullscreen")} desc={t("capture.fullscreenDesc")}>
-              <ToggleSwitch checked={bubbleInFullscreen} onChange={setBubbleInFullscreen} color="orange" />
             </SettingRow>
           )}
 

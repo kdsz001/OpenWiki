@@ -65,9 +65,7 @@
     "jinaReaderDesc": "Sends the full URL to r.jina.ai when enabled; otherwise uses direct access and the built-in browser fallback",
     "translateForeign": "Translate foreign content",
     "translateForeignDesc": "Sends foreign-language page text to Google Translate in the Chinese UI; disable to keep the original text",
-    "circleDesc": "Appears only when you copy a link or an image. Click to save, drag to move it.",
-    "fullscreen": "Show over full-screen apps",
-    "fullscreenDesc": "Off by default, so it stays away from videos and presentations"
+    "circleDesc": "Appears only when you copy a link or an image. Click to save, drag to move it."
   },
   "ai": {
     "title": "AI Configuration",

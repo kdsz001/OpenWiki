@@ -844,9 +844,7 @@ pub fn schedule_bubble_window(app: &AppHandle) {
                 .map(|pending| pending.is_some())
                 .unwrap_or(false);
             if waiting {
-                if quiet::fullscreen_app_in_front()
-                    && !setting_is(&app_main, "bubble_in_fullscreen", "true")
-                {
+                if monitor_at_cursor(&app_main).is_some_and(|m| quiet::fullscreen_app_on(&m)) {
                     log::info!("A full-screen app is in front, keeping the bubble away");
                     discard_pending_capture(&app_main);
                 } else {

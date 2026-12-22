@@ -271,7 +271,6 @@ interface SettingsState {
   hideDockOnClose: boolean;
   radarIntervalDays: number;
   countdownDuration: number;
-  bubbleInFullscreen: boolean;
   screenshotDir: string;
   totalItems: number;
   diskUsageMB: number;
@@ -312,7 +311,6 @@ interface SettingsState {
   setHideDockOnClose: (enabled: boolean) => void;
   setRadarIntervalDays: (days: number) => void;
   setCountdownDuration: (seconds: number) => void;
-  setBubbleInFullscreen: (enabled: boolean) => void;
   setScreenshotDir: (dir: string) => void;
   setStorageInfo: (totalItems: number, diskUsageMB: number) => void;
   loadXReaderStatus: () => Promise<void>;
@@ -344,7 +342,6 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   hideDockOnClose: false,
   radarIntervalDays: 3,
   countdownDuration: 4,
-  bubbleInFullscreen: false,
   screenshotDir: DEFAULT_SCREENSHOT_DIR,
   totalItems: 0,
   diskUsageMB: 0,
@@ -427,7 +424,6 @@ export const useSettingsStore = create<SettingsState>((set) => ({
         hideDockOnClose: settings.hide_dock_on_close === "true",
         radarIntervalDays: parseInt(settings.radar_interval_days || "3", 10),
         countdownDuration: parseInt(settings.countdown_seconds || "4", 10),
-        bubbleInFullscreen: settings.bubble_in_fullscreen === "true",
         screenshotDir:
           settings.screenshot_dir ||
           DEFAULT_SCREENSHOT_DIR,
@@ -653,13 +649,6 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     set({ countdownDuration: seconds });
     updateSetting("countdown_seconds", String(seconds)).catch((e) =>
       console.error("Failed to save countdown_seconds:", e)
-    );
-  },
-
-  setBubbleInFullscreen: (enabled) => {
-    set({ bubbleInFullscreen: enabled });
-    updateSetting("bubble_in_fullscreen", String(enabled)).catch((e) =>
-      console.error("Failed to save bubble_in_fullscreen:", e)
     );
   },
 

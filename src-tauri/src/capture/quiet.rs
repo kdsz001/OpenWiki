@@ -70,20 +70,17 @@ pub fn clipboard_is_private() -> bool {
     }
 }
 
-/// True while the app in front is full screen: a video, a presentation, a game.
-/// On macOS this must run on the main thread.
-pub fn fullscreen_app_in_front() -> bool {
+/// True while a video, a presentation or a game fills the screen the bubble would appear on.
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+pub fn fullscreen_app_on(monitor: &tauri::Monitor) -> bool {
     #[cfg(target_os = "macos")]
-    unsafe {
-        use objc2::runtime::{AnyClass, AnyObject};
-        const FULL_SCREEN: usize = 1 << 10; // NSApplicationPresentationFullScreen
-        let Some(app_cls) = AnyClass::get("NSApplication") else {
-            return false;
-        };
-        let app: *const AnyObject = objc2::msg_send![app_cls, sharedApplication];
-        // What the app in front has put into effect, not this app's own options.
-        let options: usize = objc2::msg_send![app, currentSystemPresentationOptions];
-        options & FULL_SCREEN != 0
+    {
+        let scale = monitor.scale_factor();
+        let origin = monitor.position().to_logical::<f64>(scale);
+        let size = monitor.size().to_logical::<f64>(scale);
+        let screen = Bounds { x: origin.x, y: origin.y, width: size.width, height: size.height };
+        crate::window_focus::front_pid()
+            .is_some_and(|pid| fills_screen(&windows_on_screen(), pid, screen))
     }
     #[cfg(target_os = "windows")]
     unsafe {
@@ -99,6 +96,94 @@ pub fn fullscreen_app_in_front() -> bool {
     {
         false
     }
+}
+
+/// In logical points, measured from the top left of the main screen.
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Bounds {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+#[cfg(target_os = "macos")]
+struct ScreenWindow {
+    pid: i32,
+    layer: i32,
+    bounds: Bounds,
+}
+
+/// Full screen means that the app in front covers the whole screen and the menu bar is gone.
+/// (`currentSystemPresentationOptions` is documented to say so directly, but on macOS 27 it stays
+/// 0 while another app is full screen.)
+#[cfg(target_os = "macos")]
+fn fills_screen(windows: &[ScreenWindow], front_pid: i32, screen: Bounds) -> bool {
+    const MENU_BAR_LAYER: i32 = 24; // kCGMainMenuWindowLevel
+    /// Full-screen windows start below the camera housing on screens that have one.
+    const CAMERA_HOUSING: f64 = 40.0;
+    let as_wide = |b: &Bounds| {
+        b.x <= screen.x + 1.0 && b.x + b.width >= screen.x + screen.width - 1.0
+    };
+    let menu_bar = windows.iter().any(|w| {
+        w.layer == MENU_BAR_LAYER && as_wide(&w.bounds) && (w.bounds.y - screen.y).abs() < 1.0
+    });
+    !menu_bar
+        && windows.iter().any(|w| {
+            w.pid == front_pid
+                && as_wide(&w.bounds)
+                && w.bounds.y <= screen.y + CAMERA_HOUSING
+                && w.bounds.y + w.bounds.height >= screen.y + screen.height - 1.0
+        })
+}
+
+/// Owner, layer and place of every window on screen. Needs no permission: titles and contents,
+/// which would, are not read.
+#[cfg(target_os = "macos")]
+fn windows_on_screen() -> Vec<ScreenWindow> {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        static kCGWindowOwnerPID: *const AnyObject;
+        static kCGWindowLayer: *const AnyObject;
+        static kCGWindowBounds: *const AnyObject;
+        fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *mut AnyObject;
+        fn CGRectMakeWithDictionaryRepresentation(dict: *const AnyObject, rect: *mut Bounds) -> bool;
+    }
+    const ON_SCREEN_ONLY: u32 = 1;
+    const EXCLUDE_DESKTOP: u32 = 1 << 4;
+
+    // The Core Foundation array and dictionaries double as NSArray and NSDictionary.
+    objc2::rc::autoreleasepool(|_| unsafe {
+        let list = CGWindowListCopyWindowInfo(ON_SCREEN_ONLY | EXCLUDE_DESKTOP, 0);
+        if list.is_null() {
+            return Vec::new();
+        }
+        let count: usize = msg_send![list, count];
+        let windows = (0..count)
+            .filter_map(|i| {
+                let info: *const AnyObject = msg_send![list, objectAtIndex: i];
+                let pid: *const AnyObject = msg_send![info, objectForKey: kCGWindowOwnerPID];
+                let layer: *const AnyObject = msg_send![info, objectForKey: kCGWindowLayer];
+                let place: *const AnyObject = msg_send![info, objectForKey: kCGWindowBounds];
+                let mut bounds = Bounds::default();
+                if place.is_null() || !CGRectMakeWithDictionaryRepresentation(place, &mut bounds) {
+                    return None;
+                }
+                Some(ScreenWindow {
+                    pid: msg_send![pid, intValue],
+                    layer: msg_send![layer, intValue],
+                    bounds,
+                })
+            })
+            .collect();
+        let _: () = msg_send![list, release];
+        windows
+    })
 }
 
 #[cfg(test)]
@@ -121,5 +206,35 @@ mod tests {
             "raw_text": "看看这个 https://example.com/a 写得不错"
         })));
         assert!(!wants_bubble(&json!({ "content_type": "text", "raw_text": null })));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn full_screen_is_a_covered_screen_without_a_menu_bar() {
+        use super::{fills_screen, Bounds, ScreenWindow};
+        let window = |pid, layer, (x, y, width, height)| ScreenWindow {
+            pid,
+            layer,
+            bounds: Bounds { x, y, width, height },
+        };
+        let main = Bounds { x: 0.0, y: 0.0, width: 1920.0, height: 1080.0 };
+        let left = Bounds { x: -1920.0, ..main };
+        let left_menu_bar = || window(1, 24, (-1920.0, 0.0, 1920.0, 30.0));
+
+        // Measured on macOS 27 with two screens: a video on the main one, the desktop on the left.
+        let video = [left_menu_bar(), window(7, 0, (0.0, 0.0, 1920.0, 1080.0))];
+        assert!(fills_screen(&video, 7, main));
+        assert!(!fills_screen(&video, 7, left));
+        assert!(!fills_screen(&video, 8, main));
+
+        let maximized = [
+            left_menu_bar(),
+            window(1, 24, (0.0, 0.0, 1920.0, 30.0)),
+            window(7, 0, (0.0, 30.0, 1920.0, 1050.0)),
+        ];
+        assert!(!fills_screen(&maximized, 7, main));
+
+        let laptop = Bounds { x: 0.0, y: 0.0, width: 1512.0, height: 982.0 };
+        assert!(fills_screen(&[window(7, 0, (0.0, 38.0, 1512.0, 944.0))], 7, laptop));
     }
 }

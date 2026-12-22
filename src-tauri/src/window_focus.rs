@@ -4,11 +4,10 @@
 #[derive(Clone, Copy)]
 pub struct PreviousApp(isize);
 
-/// The app in front right now, unless that is OpenWiki itself.
-pub fn current() -> Option<PreviousApp> {
-    #[cfg(target_os = "macos")]
+#[cfg(target_os = "macos")]
+pub fn front_pid() -> Option<i32> {
+    use objc2::runtime::{AnyClass, AnyObject};
     unsafe {
-        use objc2::runtime::{AnyClass, AnyObject};
         let workspace: *const AnyObject =
             objc2::msg_send![AnyClass::get("NSWorkspace")?, sharedWorkspace];
         let front: *const AnyObject = objc2::msg_send![workspace, frontmostApplication];
@@ -16,7 +15,17 @@ pub fn current() -> Option<PreviousApp> {
             return None;
         }
         let pid: i32 = objc2::msg_send![front, processIdentifier];
-        (pid > 0 && pid as u32 != std::process::id()).then_some(PreviousApp(pid as isize))
+        (pid > 0).then_some(pid)
+    }
+}
+
+/// The app in front right now, unless that is OpenWiki itself.
+pub fn current() -> Option<PreviousApp> {
+    #[cfg(target_os = "macos")]
+    {
+        front_pid()
+            .filter(|pid| *pid as u32 != std::process::id())
+            .map(|pid| PreviousApp(pid as isize))
     }
     #[cfg(target_os = "windows")]
     unsafe {
