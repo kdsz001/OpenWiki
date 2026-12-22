@@ -35,6 +35,8 @@ interface QuickSearchProps {
 export function QuickSearch({ hideSensitive, onClose, onOpenItem }: QuickSearchProps) {
   const { t } = useTranslation("common");
   const [query, setQuery] = useState("");
+  /** Half-typed pinyin is not worth searching for: wait until the characters are chosen. */
+  const [composing, setComposing] = useState(false);
   /** The query the visible results belong to. */
   const [shown, setShown] = useState<{ query: string; items: CapturedContent[] } | null>(null);
   const [selected, setSelected] = useState(0);
@@ -56,6 +58,7 @@ export function QuickSearch({ hideSensitive, onClose, onOpenItem }: QuickSearchP
   }, []);
 
   useEffect(() => {
+    if (composing) return;
     let stale = false;
     const words = query.trim();
     const timer = setTimeout(async () => {
@@ -75,7 +78,7 @@ export function QuickSearch({ hideSensitive, onClose, onOpenItem }: QuickSearchP
       stale = true;
       clearTimeout(timer);
     };
-  }, [query, hideSensitive]);
+  }, [query, composing, hideSensitive]);
 
   const items = shown?.items ?? [];
 
@@ -150,6 +153,8 @@ export function QuickSearch({ hideSensitive, onClose, onOpenItem }: QuickSearchP
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onCompositionStart={() => setComposing(true)}
+            onCompositionEnd={() => setComposing(false)}
             placeholder={t("quickSearch.placeholder")}
             aria-label={t("quickSearch.title")}
             className="flex-1 min-w-0 h-14 text-base bg-transparent outline-none text-[#1C1917] dark:text-[#FAFAF8]
